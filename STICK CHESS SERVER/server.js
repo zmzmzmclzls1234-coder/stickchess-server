@@ -50,6 +50,7 @@ const rooms = new Map();    // invite code -> { code, host, at } for friend matc
 const ROOM_MS = 10 * 60 * 1000; // an unused invite expires after 10 minutes
 const newCode = () => { let c; do { c = Array.from(crypto.randomBytes(5), b => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b % 32]).join(''); } while (rooms.has(c)); return c; };
 setInterval(() => { const now = Date.now(); for (const [k, r] of rooms) if (now - r.at > ROOM_MS) rooms.delete(k); }, 30000);
+let topCache = null; // sorted leaderboard, rebuilt at most every 5 s
 const send = (c, m) => { if (c && c.ws && c.ws.readyState === 1) c.ws.send(JSON.stringify(m)); };
 const clean = s => String(s || '').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, '').trim().slice(0, 16) || 'Player';
 
@@ -168,6 +169,12 @@ function onMsg(c, m) {
     }
     case 'name': c.name = clean(m.name); c.p.name = c.name; dirty = true; break;
     case 'ping': send(c, { t: 'pong', at: m.at }); break;
+    case 'top': { // leaderboard: top 10 by rating plus your own place
+      const now = Date.now(); if (now - (c.lastTop || 0) < 1500) return; c.lastTop = now;
+      if (!topCache || now - topCache.at > 5000) topCache = { at: now, list: Object.entries(DB).filter(([, p]) => p.games > 0).sort((a, b) => b[1].elo - a[1].elo || b[1].games - a[1].games) };
+      const list = topCache.list, rank = list.findIndex(([id]) => id === c.id) + 1;
+      send(c, { t: 'top', top: list.slice(0, 10).map(([id, p]) => ({ name: p.name || 'Player', elo: p.elo, games: p.games, me: id === c.id })), rank, total: list.length, me: { name: c.name, ...pubStats(c.p) } }); break;
+    }
     case 'admin': { // admin console commands; only with the right key
       const now = Date.now(); if (now - (c.lastAdmin || 0) < 400) return; c.lastAdmin = now;
       if (!ADMIN_KEY || typeof m.key !== 'string' || m.key !== ADMIN_KEY) return send(c, { t: 'adminRes', ok: false, msg: ADMIN_KEY ? 'wrong key' : 'ADMIN_KEY is not set on the server' });
