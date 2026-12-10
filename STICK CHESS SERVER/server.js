@@ -46,6 +46,10 @@ const clients = new Map(); // id -> { ws, p, name, id, game, queuedAt }
 const queue = [];          // client ids waiting
 const games = new Map();   // gid -> game
 const awayGame = new Map(); // id -> gid of a running game the player dropped out of
+const rooms = new Map();    // invite code -> { code, host, at } for friend matches
+const ROOM_MS = 10 * 60 * 1000; // an unused invite expires after 10 minutes
+const newCode = () => { let c; do { c = Array.from(crypto.randomBytes(5), b => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b % 32]).join(''); } while (rooms.has(c)); return c; };
+setInterval(() => { const now = Date.now(); for (const [k, r] of rooms) if (now - r.at > ROOM_MS) rooms.delete(k); }, 30000);
 const send = (c, m) => { if (c && c.ws && c.ws.readyState === 1) c.ws.send(JSON.stringify(m)); };
 const clean = s => String(s || '').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, '').trim().slice(0, 16) || 'Player';
 
@@ -74,14 +78,14 @@ setInterval(() => {
 }, 250);
 
 // ---------- games ----------
-function startGame(a, b) {
-  const flip = Math.random() < .5, white = flip ? a : b, black = flip ? b : a;
-  const g = { id: crypto.randomUUID(), chess: new Chess(), ids: [white.id, black.id], names: [white.name, black.name], elos: [white.p.elo, black.p.elo], clock: [CLOCK_MS, CLOCK_MS], turnAt: Date.now(), moves: [], over: null, drawOffer: -1, away: [0, 0], timer: null, awayTimer: [null, null] };
+function startGame(a, b, friendly, whiteFirst) {
+  const flip = whiteFirst ? true : Math.random() < .5, white = flip ? a : b, black = flip ? b : a;
+  const g = { friendly: !!friendly, rematch: [false, false], id: crypto.randomUUID(), chess: new Chess(), ids: [white.id, black.id], names: [white.name, black.name], elos: [white.p.elo, black.p.elo], clock: [CLOCK_MS, CLOCK_MS], turnAt: Date.now(), moves: [], over: null, drawOffer: -1, away: [0, 0], timer: null, awayTimer: [null, null] };
   games.set(g.id, g); white.game = g.id; black.game = g.id;
   for (const c of [0, 1]) send(clients.get(g.ids[c]), matchMsg(g, c));
   arm(g);
 }
-function matchMsg(g, c) { return { t: 'match', gid: g.id, color: c, clock: CLOCK_MS, opp: { name: g.names[1 - c], elo: g.elos[1 - c] }, me: { name: g.names[c], ...pubStats(DB[g.ids[c]]) } }; }
+function matchMsg(g, c) { return { t: 'match', friendly: g.friendly, gid: g.id, color: c, clock: CLOCK_MS, opp: { name: g.names[1 - c], elo: g.elos[1 - c] }, me: { name: g.names[c], ...pubStats(DB[g.ids[c]]) } }; }
 const side = g => g.chess.turn() === 'w' ? 0 : 1;
 function liveClock(g) { const c = g.clock.slice(); if (!g.over) c[side(g)] -= Date.now() - g.turnAt; return c.map(x => Math.max(0, x)); }
 function arm(g) {
@@ -94,14 +98,14 @@ function both(g, m) { for (const id of g.ids) send(clients.get(id), m); }
 function finish(g, why, winner) {
   if (g.over) return; clearTimeout(g.timer); g.awayTimer.forEach(clearTimeout);
   g.clock = liveClock(g); g.over = { why, winner };
-  const deltas = [0, 0], rated = why !== 'abort';
+  const deltas = [0, 0], rated = why !== 'abort' && !g.friendly;
   if (rated) {
     const pw = DB[g.ids[0]], pb = DB[g.ids[1]], ew = pw.elo, eb = pb.elo;
     const sw = winner === 0 ? 1 : winner === 1 ? 0 : .5;
     deltas[0] = rate(pw, eb, sw); deltas[1] = rate(pb, ew, 1 - sw);
   }
   for (const c of [0, 1]) { const cl = clients.get(g.ids[c]); send(cl, { t: 'end', gid: g.id, why, winner, delta: deltas[c], stats: pubStats(DB[g.ids[c]]), clock: g.clock }); if (cl && cl.game === g.id) cl.game = null; if (awayGame.get(g.ids[c]) === g.id) awayGame.delete(g.ids[c]); }
-  setTimeout(() => games.delete(g.id), 60000);
+  setTimeout(() => games.delete(g.id), g.friendly ? 10 * 60000 : 60000);
 }
 function gameOverCheck(g) {
   const ch = g.chess;
@@ -128,8 +132,28 @@ function onMove(c, g, u) {
 function onMsg(c, m) {
   const g = c.game ? games.get(c.game) : null;
   switch (m.t) {
-    case 'queue': if (g && !g.over) return; if (!queue.includes(c.id)) { c.queuedAt = Date.now(); queue.push(c.id); } send(c, { t: 'queued', size: queue.length }); tryMatch(); break;
-    case 'cancel': unqueue(c.id); send(c, { t: 'cancelled' }); break;
+    case 'queue': if (g && !g.over) return; for (const [k, r] of rooms) if (r.host === c.id) rooms.delete(k); if (!queue.includes(c.id)) { c.queuedAt = Date.now(); queue.push(c.id); } send(c, { t: 'queued', size: queue.length }); tryMatch(); break;
+    case 'cancel': unqueue(c.id); for (const [k, r] of rooms) if (r.host === c.id) rooms.delete(k); send(c, { t: 'cancelled' }); break;
+    case 'room': { // make a private invite code for a friend match
+      if (g && !g.over) return; unqueue(c.id); for (const [k, r] of rooms) if (r.host === c.id) rooms.delete(k);
+      const code = newCode(); rooms.set(code, { code, host: c.id, at: Date.now() }); send(c, { t: 'roomMade', code }); break;
+    }
+    case 'join': { // join a friend's invite code
+      const code = String(m.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8), r = rooms.get(code);
+      if (!r) return send(c, { t: 'roomErr', msg: 'That invite is not open any more.' });
+      if (r.host === c.id) return send(c, { t: 'roomErr', msg: 'That is your own invite. Send the link to a friend.' });
+      const host = clients.get(r.host); if (!host) return send(c, { t: 'roomErr', msg: 'Your friend is offline right now.' });
+      if (host.game && games.get(host.game) && !games.get(host.game).over) return send(c, { t: 'roomErr', msg: 'Your friend is already in a game.' });
+      rooms.delete(code); unqueue(c.id); unqueue(host.id); startGame(host, c, true); break;
+    }
+    case 'rematch': { // friend matches: both press rematch, colors swap
+      const og = games.get(m.gid); if (!og || !og.over || !og.friendly) return; const me = og.ids.indexOf(c.id); if (me < 0 || og.rematch[me] === 'done') return;
+      og.rematch[me] = true; const other = clients.get(og.ids[1 - me]);
+      if (!other) return send(c, { t: 'roomErr', msg: 'Your friend left.' });
+      if (og.rematch[1 - me] === true) { og.rematch = ['done', 'done']; startGame(clients.get(og.ids[1]), clients.get(og.ids[0]), true, true); }
+      else send(other, { t: 'rematchAsk' });
+      break;
+    }
     case 'move': if (g && m.gid === g.id && typeof m.u === 'string' && /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(m.u)) onMove(c, g, m.u); break;
     case 'resign': if (g && !g.over) finish(g, 'resign', 1 - g.ids.indexOf(c.id)); break;
     case 'abort': if (g && !g.over && g.moves.length < 2) finish(g, 'abort', -1); break;
