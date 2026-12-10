@@ -17,6 +17,7 @@ const QUEUE_FALLBACK_MS = 7000;       // no human after 7 s -> local opponent
 const FIRST_MOVE_MS = 30000;          // abort if a side never makes its first move
 const RECONNECT_MS = 45000;           // grace period after a disconnect
 const START_ELO = 1000;
+const ADMIN_KEY = process.env.ADMIN_KEY || ''; // set this on Render to enable admin commands
 
 // ---------- players (rating store) ----------
 fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -143,12 +144,24 @@ function onMsg(c, m) {
     }
     case 'name': c.name = clean(m.name); c.p.name = c.name; dirty = true; break;
     case 'ping': send(c, { t: 'pong', at: m.at }); break;
+    case 'admin': { // admin console commands; only with the right key
+      const now = Date.now(); if (now - (c.lastAdmin || 0) < 400) return; c.lastAdmin = now;
+      if (!ADMIN_KEY || typeof m.key !== 'string' || m.key !== ADMIN_KEY) return send(c, { t: 'adminRes', ok: false, msg: ADMIN_KEY ? 'wrong key' : 'ADMIN_KEY is not set on the server' });
+      const all = [...clients.values()];
+      const bc = msg => { let n = 0; for (const x of all) { send(x, msg); n++; } return n; };
+      if (m.cmd === 'stats') return send(c, { t: 'adminRes', ok: true, msg: `online ${clients.size}, queue ${queue.length}, live games ${games.size}, rated players ${Object.keys(DB).length}` });
+      if (m.cmd === 'announce') { const text = String(m.arg || '').slice(0, 120); if (!text) return; return send(c, { t: 'adminRes', ok: true, msg: 'announced to ' + bc({ t: 'broadcast', kind: 'announce', text }) + ' players' }); }
+      if (m.cmd === 'gift') { const n = Math.max(1, Math.min(100000, Math.floor(+m.arg || 0))); return send(c, { t: 'adminRes', ok: true, msg: `gave ${n} coins to ` + bc({ t: 'broadcast', kind: 'gift', n, id: crypto.randomUUID() }) + ' players' }); }
+      if (m.cmd === 'party') return send(c, { t: 'adminRes', ok: true, msg: 'party for ' + bc({ t: 'broadcast', kind: 'party' }) + ' players' });
+      if (m.cmd === 'setelo') { const n = Math.max(100, Math.min(3500, Math.floor(+m.arg || 0))); c.p.elo = n; c.p.peak = Math.max(c.p.peak, n); dirty = true; send(c, { t: 'rated', delta: 0, stats: pubStats(c.p) }); return send(c, { t: 'adminRes', ok: true, msg: 'your rating is now ' + n }); }
+      return send(c, { t: 'adminRes', ok: false, msg: 'unknown command' });
+    }
   }
 }
 
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent((req.url || '/').split('?')[0]);
-  if (url === '/health') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ ok: true, online: clients.size, queue: queue.length, games: games.size })); }
+  if (url === '/health') { res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'cache-control': 'no-store' }); return res.end(JSON.stringify({ ok: true, online: clients.size, queue: queue.length, games: games.size })); }
   const file = path.join(DIR, 'public', url === '/' ? 'index.html' : path.normalize(url).replace(/^(\.\.[\/\\])+/, ''));
   if (!file.startsWith(path.join(DIR, 'public'))) { res.writeHead(403); return res.end(); }
   fs.readFile(file, (e, buf) => {
