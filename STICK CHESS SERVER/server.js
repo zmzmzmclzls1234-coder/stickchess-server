@@ -17,7 +17,7 @@ const QUEUE_FALLBACK_MS = 7000;       // no human after 7 s -> local opponent
 const FIRST_MOVE_MS = 30000;          // abort if a side never makes its first move
 const RECONNECT_MS = 45000;           // grace period after a disconnect
 const START_ELO = 1000;
-const ADMIN_KEY = process.env.ADMIN_KEY || ''; // set this on Render to enable admin commands
+const ADMIN_KEY = process.env.ADMIN_KEY || 'ezwin'; // admin console key (override with the ADMIN_KEY env var on Render)
 
 // ---------- players (rating store) ----------
 fs.mkdirSync(DATA_DIR, { recursive: true });
