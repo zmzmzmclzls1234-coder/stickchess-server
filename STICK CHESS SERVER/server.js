@@ -74,14 +74,15 @@ setInterval(() => {
   const now = Date.now();
   for (const id of queue.slice()) {
     const c = clients.get(id); if (!c) { unqueue(id); continue; }
-    if (now - c.queuedAt >= QUEUE_FALLBACK_MS) { unqueue(id); send(c, { t: 'match', local: true, color: Math.random() < .5 ? 0 : 1, clock: CLOCK_MS, me: { name: c.name, ...pubStats(c.p) } }); }
+    if (now - c.queuedAt >= QUEUE_FALLBACK_MS) { unqueue(id); ds().local++; send(c, { t: 'match', local: true, color: Math.random() < .5 ? 0 : 1, clock: CLOCK_MS, me: { name: c.name, ...pubStats(c.p) } }); }
   }
 }, 250);
 
 // ---------- games ----------
 function startGame(a, b, friendly, whiteFirst) {
   const flip = whiteFirst ? true : Math.random() < .5, white = flip ? a : b, black = flip ? b : a;
-  const g = { friendly: !!friendly, rematch: [false, false], id: crypto.randomUUID(), chess: new Chess(), ids: [white.id, black.id], names: [white.name, black.name], elos: [white.p.elo, black.p.elo], clock: [CLOCK_MS, CLOCK_MS], turnAt: Date.now(), moves: [], over: null, drawOffer: -1, away: [0, 0], timer: null, awayTimer: [null, null] };
+  ds()[friendly ? 'friend' : 'ranked']++;
+  const g = { started: Date.now(), friendly: !!friendly, rematch: [false, false], id: crypto.randomUUID(), chess: new Chess(), ids: [white.id, black.id], names: [white.name, black.name], elos: [white.p.elo, black.p.elo], clock: [CLOCK_MS, CLOCK_MS], turnAt: Date.now(), moves: [], over: null, drawOffer: -1, away: [0, 0], timer: null, awayTimer: [null, null] };
   games.set(g.id, g); white.game = g.id; black.game = g.id;
   for (const c of [0, 1]) send(clients.get(g.ids[c]), matchMsg(g, c));
   arm(g);
@@ -98,7 +99,7 @@ function arm(g) {
 function both(g, m) { for (const id of g.ids) send(clients.get(id), m); }
 function finish(g, why, winner) {
   if (g.over) return; clearTimeout(g.timer); g.awayTimer.forEach(clearTimeout);
-  g.clock = liveClock(g); g.over = { why, winner };
+  g.clock = liveClock(g); g.over = { why, winner }; { const d = ds(); d.ends[why] = (d.ends[why] || 0) + 1; if (why !== 'abort') { d.finished++; d.moves += g.moves.length; d.ms += Date.now() - g.started; } }
   const deltas = [0, 0], rated = why !== 'abort' && !g.friendly;
   if (rated) {
     const pw = DB[g.ids[0]], pb = DB[g.ids[1]], ew = pw.elo, eb = pb.elo;
@@ -133,11 +134,11 @@ function onMove(c, g, u) {
 function onMsg(c, m) {
   const g = c.game ? games.get(c.game) : null;
   switch (m.t) {
-    case 'queue': if (g && !g.over) return; for (const [k, r] of rooms) if (r.host === c.id) rooms.delete(k); if (!queue.includes(c.id)) { c.queuedAt = Date.now(); queue.push(c.id); } send(c, { t: 'queued', size: queue.length }); tryMatch(); break;
+    case 'queue': if (g && !g.over) return; if (MAINT) return send(c, { t: 'roomErr', msg: MAINT }); for (const [k, r] of rooms) if (r.host === c.id) rooms.delete(k); if (!queue.includes(c.id)) { c.queuedAt = Date.now(); queue.push(c.id); } send(c, { t: 'queued', size: queue.length }); tryMatch(); break;
     case 'cancel': unqueue(c.id); for (const [k, r] of rooms) if (r.host === c.id) rooms.delete(k); send(c, { t: 'cancelled' }); break;
     case 'room': { // make a private invite code for a friend match
-      if (g && !g.over) return; unqueue(c.id); for (const [k, r] of rooms) if (r.host === c.id) rooms.delete(k);
-      const code = newCode(); rooms.set(code, { code, host: c.id, at: Date.now() }); send(c, { t: 'roomMade', code }); break;
+      if (g && !g.over) return; if (MAINT) return send(c, { t: 'roomErr', msg: MAINT }); unqueue(c.id); for (const [k, r] of rooms) if (r.host === c.id) rooms.delete(k);
+      ds().invites++; const code = newCode(); rooms.set(code, { code, host: c.id, at: Date.now() }); send(c, { t: 'roomMade', code }); break;
     }
     case 'join': { // join a friend's invite code
       const code = String(m.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8), r = rooms.get(code);
@@ -145,7 +146,7 @@ function onMsg(c, m) {
       if (r.host === c.id) return send(c, { t: 'roomErr', msg: 'That is your own invite. Send the link to a friend.' });
       const host = clients.get(r.host); if (!host) return send(c, { t: 'roomErr', msg: 'Your friend is offline right now.' });
       if (host.game && games.get(host.game) && !games.get(host.game).over) return send(c, { t: 'roomErr', msg: 'Your friend is already in a game.' });
-      rooms.delete(code); unqueue(c.id); unqueue(host.id); startGame(host, c, true); break;
+      rooms.delete(code); unqueue(c.id); unqueue(host.id); ds().joins++; startGame(host, c, true); break;
     }
     case 'rematch': { // friend matches: both press rematch, colors swap
       const og = games.get(m.gid); if (!og || !og.over || !og.friendly) return; const me = og.ids.indexOf(c.id); if (me < 0 || og.rematch[me] === 'done') return;
@@ -175,19 +176,60 @@ function onMsg(c, m) {
       const list = topCache.list, rank = list.findIndex(([id]) => id === c.id) + 1;
       send(c, { t: 'top', top: list.slice(0, 10).map(([id, p]) => ({ name: p.name || 'Player', elo: p.elo, games: p.games, me: id === c.id })), rank, total: list.length, me: { name: c.name, ...pubStats(c.p) } }); break;
     }
-    case 'admin': { // admin console commands; only with the right key
-      const now = Date.now(); if (now - (c.lastAdmin || 0) < 400) return; c.lastAdmin = now;
-      if (!ADMIN_KEY || typeof m.key !== 'string' || m.key !== ADMIN_KEY) return send(c, { t: 'adminRes', ok: false, msg: ADMIN_KEY ? 'wrong key' : 'ADMIN_KEY is not set on the server' });
-      const all = [...clients.values()];
-      const bc = msg => { let n = 0; for (const x of all) { send(x, msg); n++; } return n; };
-      if (m.cmd === 'stats') return send(c, { t: 'adminRes', ok: true, msg: `online ${clients.size}, queue ${queue.length}, live games ${games.size}, rated players ${Object.keys(DB).length}` });
-      if (m.cmd === 'announce') { const text = String(m.arg || '').slice(0, 120); if (!text) return; return send(c, { t: 'adminRes', ok: true, msg: 'announced to ' + bc({ t: 'broadcast', kind: 'announce', text }) + ' players' }); }
-      if (m.cmd === 'gift') { const n = Math.max(1, Math.min(100000, Math.floor(+m.arg || 0))); return send(c, { t: 'adminRes', ok: true, msg: `gave ${n} coins to ` + bc({ t: 'broadcast', kind: 'gift', n, id: crypto.randomUUID() }) + ' players' }); }
-      if (m.cmd === 'party') return send(c, { t: 'adminRes', ok: true, msg: 'party for ' + bc({ t: 'broadcast', kind: 'party' }) + ' players' });
-      if (m.cmd === 'setelo') { const n = Math.max(100, Math.min(3500, Math.floor(+m.arg || 0))); c.p.elo = n; c.p.peak = Math.max(c.p.peak, n); dirty = true; send(c, { t: 'rated', delta: 0, stats: pubStats(c.p) }); return send(c, { t: 'adminRes', ok: true, msg: 'your rating is now ' + n }); }
-      return send(c, { t: 'adminRes', ok: false, msg: 'unknown command' });
-    }
+    case 'admin': adminCmd(c, m); break;
   }
+}
+
+// ---------- daily counters (in memory + saved with the data, reset each UTC day) ----------
+const STATS_FILE = path.join(DATA_DIR, 'daystats.json');
+const freshDay = () => ({ day: new Date().toISOString().slice(0, 10), ranked: 0, local: 0, friend: 0, invites: 0, joins: 0, ends: {}, moves: 0, finished: 0, ms: 0, peak: 0 });
+let DS = freshDay(); try { const d = JSON.parse(fs.readFileSync(STATS_FILE, 'utf8')); if (d.day === DS.day) DS = { ...DS, ...d }; } catch { }
+const ds = () => { const d = new Date().toISOString().slice(0, 10); if (DS.day !== d) DS = freshDay(); return DS; };
+setInterval(() => { ds().peak = Math.max(DS.peak, clients.size); fs.writeFile(STATS_FILE, JSON.stringify(DS), () => { }); }, 15000);
+let MAINT = ''; // maintenance message: when set, new matches and invites are refused
+
+// ---------- admin commands (from the in-game console or the stats panel) ----------
+const admins = new Set(); // admin-panel sockets: not players, not counted online
+function findClient(q) { q = String(q || '').trim(); if (!q) return null; return clients.get(q) || [...clients.values()].find(x => x.name.toLowerCase() === q.toLowerCase()) || [...clients.values()].find(x => x.name.toLowerCase().startsWith(q.toLowerCase())) || null; }
+function findId(q) { q = String(q || '').trim(); if (DB[q]) return q; const c = findClient(q); if (c) return c.id; const e = Object.entries(DB).find(([, p]) => (p.name || '').toLowerCase() === q.toLowerCase()); return e ? e[0] : null; }
+function adminCmd(c, m) {
+  const reply = (ok, msg, extra) => { const o = { t: 'adminRes', ok, msg, rid: m.rid, ...extra }; if (c.ws && c.ws.readyState === 1) c.ws.send(JSON.stringify(o)); };
+  const now = Date.now(); if (now - (c.lastAdmin || 0) < 80) return reply(false, 'too fast, try again'); c.lastAdmin = now;
+  if (!ADMIN_KEY || typeof m.key !== 'string' || m.key !== ADMIN_KEY) return reply(false, ADMIN_KEY ? 'wrong key' : 'ADMIN_KEY is not set on the server');
+  const all = [...clients.values()], arg = String(m.arg ?? ''), arg2 = String(m.arg2 ?? '');
+  const bc = (msg, list = all) => { let n = 0; for (const x of list) { send(x, msg); n++; } return n; };
+  const pl = x => { const g = x.game && games.get(x.game); return { id: x.id, name: x.name, elo: x.p.elo, games: x.p.games, state: g && !g.over ? 'playing' : queue.includes(x.id) ? 'queue' : [...rooms.values()].some(r => r.host === x.id) ? 'inviting' : 'menu' }; };
+  switch (m.cmd) {
+    case 'stats': return reply(true, `online ${clients.size}, queue ${queue.length}, live games ${games.size}, rated players ${Object.keys(DB).length}`);
+    case 'overview': {
+      const d = ds(), live = [...games.values()].filter(g => !g.over);
+      return reply(true, 'overview', { data: { online: clients.size, queue: queue.length, rooms: rooms.size, live: live.length, rated: Object.values(DB).filter(p => p.games > 0).length, maint: MAINT, uptime: Math.round(process.uptime()), today: d,
+        players: all.map(pl), games: live.map(g => ({ id: g.id, names: g.names, elos: g.elos, moves: g.moves.length, clock: liveClock(g), friendly: g.friendly, turn: side(g), age: Math.round((now - g.started) / 1000) })) } });
+    }
+    case 'announce': { const text = arg.slice(0, 120); if (!text) return reply(false, 'type a message'); return reply(true, 'announced to ' + bc({ t: 'broadcast', kind: 'announce', text }) + ' players'); }
+    case 'dm': { const x = findClient(arg), text = arg2.slice(0, 120); if (!x || !text) return reply(false, 'player not online or empty message'); send(x, { t: 'broadcast', kind: 'announce', text }); return reply(true, `sent to ${x.name}`); }
+    case 'gift': { const n = Math.max(1, Math.min(100000, Math.floor(+arg || 0))), x = arg2 ? findClient(arg2) : null; if (arg2 && !x) return reply(false, 'player not online');
+      return reply(true, `gave ${n} coins to ` + (x ? x.name : bc({ t: 'broadcast', kind: 'gift', n, id: crypto.randomUUID() }) + ' players'), x ? send(x, { t: 'broadcast', kind: 'gift', n, id: crypto.randomUUID() }) : undefined); }
+    case 'party': case 'shake': case 'flip': case 'spin': case 'sound': case 'coinrain': {
+      const x = arg2 ? findClient(arg2) : null; if (arg2 && !x) return reply(false, 'player not online');
+      const n = bc({ t: 'broadcast', kind: m.cmd, name: arg.slice(0, 24) }, x ? [x] : all); return reply(true, `${m.cmd} sent to ${x ? x.name : n + ' players'}`);
+    }
+    case 'players': return reply(true, all.length ? all.map(x => { const q = pl(x); return `${q.name} (${q.elo}) ${q.state}`; }).join(' | ') : 'nobody online', { data: all.map(pl) });
+    case 'kick': { const x = findClient(arg); if (!x) return reply(false, 'player not online'); send(x, { t: 'broadcast', kind: 'announce', text: arg2.slice(0, 120) || 'You were kicked by an admin.' }); setTimeout(() => { try { x.ws.close(); } catch { } }, 300); return reply(true, `kicked ${x.name}`); }
+    case 'endgame': { // arg = game id or a player's name, arg2 = white | black | draw | abort
+      let g = games.get(arg); if (!g) { const x = findClient(arg); g = x && x.game && games.get(x.game); } if (!g || g.over) return reply(false, 'no live game found');
+      const w = { white: 0, black: 1, draw: -1, abort: -1 }[arg2 || 'abort']; if (w === undefined) return reply(false, 'use white, black, draw or abort');
+      finish(g, arg2 === 'abort' || !arg2 ? 'abort' : arg2 === 'draw' ? 'agreed' : 'resign', w); return reply(true, `ended ${g.names.join(' vs ')} (${arg2 || 'abort'})`);
+    }
+    case 'setelo': { // setelo <n> = your own rating (console); setelo <n> <player> = anyone
+      const n = Math.max(100, Math.min(3500, Math.floor(+arg || 0))), id = arg2 ? findId(arg2) : c.id, p = id && DB[id]; if (!p) return reply(false, 'player not found');
+      p.elo = n; p.peak = Math.max(p.peak, n); dirty = true; topCache = null; const x = clients.get(id); if (x) send(x, { t: 'rated', delta: 0, stats: pubStats(p) }); return reply(true, `${p.name || id} rating is now ${n}`);
+    }
+    case 'delplayer': { const id = findId(arg); if (!id) return reply(false, 'player not found'); const nm = DB[id].name; delete DB[id]; dirty = true; topCache = null; const x = clients.get(id); if (x) { try { x.ws.close(); } catch { } } return reply(true, `removed ${nm} from the ratings`); }
+    case 'maint': { MAINT = arg.slice(0, 120); if (MAINT) { for (const id of queue.slice()) { unqueue(id); send(clients.get(id), { t: 'roomErr', msg: MAINT }); } rooms.clear(); } return reply(true, MAINT ? 'maintenance ON: ' + MAINT : 'maintenance OFF'); }
+    case 'top': { const list = Object.entries(DB).filter(([, p]) => p.games > 0).sort((a, b) => b[1].elo - a[1].elo).slice(0, 25); return reply(true, 'top', { data: list.map(([id, p]) => ({ id, name: p.name, elo: p.elo, games: p.games, w: p.w, l: p.l, d: p.d })) }); }
+  }
+  return reply(false, 'unknown command');
 }
 
 const server = http.createServer((req, res) => {
@@ -207,6 +249,7 @@ wss.on('connection', ws => {
   let c = null; ws.isAlive = true; ws.on('pong', () => ws.isAlive = true);
   ws.on('message', raw => {
     let m; try { m = JSON.parse(raw); } catch { return; }
+    if (!c && m.t === 'admin') { const a = admins.has(ws) ? ws.adm : (ws.adm = { ws, id: 'admin-panel' }); admins.add(ws); return adminCmd(a, m); }
     if (!c) {
       if (m.t !== 'hello' || typeof m.id !== 'string' || typeof m.key !== 'string' || m.id.length > 64 || m.key.length > 128) return ws.close();
       const p = player(m.id, m.key); if (!p) { ws.send(JSON.stringify({ t: 'err', msg: 'bad key' })); return ws.close(); }
@@ -225,6 +268,7 @@ wss.on('connection', ws => {
     onMsg(c, m);
   });
   ws.on('close', () => {
+    admins.delete(ws);
     if (!c || clients.get(c.id) !== c) return;
     clients.delete(c.id); unqueue(c.id);
     const g = c.game && games.get(c.game);
