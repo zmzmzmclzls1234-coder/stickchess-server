@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>STICK CHESS · Admin</title><meta name="robots" content="noindex">
+<style>
+  :root{--bg:#15161c;--card:#1e2029;--line:#2c2f3b;--txt:#e9eaf0;--dim:#9a9db0;--acc:#7c6cf0;--good:#3ecf8e;--warn:#f0b429;--bad:#ef5a5a}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  main{max-width:1100px;margin:0 auto;padding:18px 16px 40px}
+  header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+  h1{margin:0;font-size:22px;letter-spacing:.3px}
+  h2{font-size:13px;color:var(--dim);text-transform:uppercase;letter-spacing:.6px;margin:0 0 8px;font-weight:600}
+  .sub{color:var(--dim);font-size:13px}
+  nav{display:flex;gap:6px;margin-bottom:14px;flex-wrap:wrap}
+  nav button,.tabs button,.btn{background:transparent;border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer}
+  nav button{font-size:14px;padding:8px 16px;color:var(--dim)}
+  nav button.on,.tabs button.on{background:var(--acc);border-color:var(--acc);color:#fff}
+  .btn:hover,nav button:hover{border-color:var(--acc)}
+  .btn.p{background:var(--acc);border-color:var(--acc)} .btn.d{border-color:#6b2c2c;color:#ffb3b3} .btn.d:hover{background:#3a1d1d}
+  .btn.s{padding:3px 8px;font-size:12px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:12px}
+  .cols{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px} @media (max-width:760px){.cols{grid-template-columns:1fr}}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+  .k{color:var(--dim);font-size:12px;text-transform:uppercase;letter-spacing:.6px}
+  .v{font-size:28px;font-weight:700;margin-top:2px;font-variant-numeric:tabular-nums}
+  .v small{font-size:13px;color:var(--dim);font-weight:500}
+  .big .v{font-size:42px;color:var(--good)}
+  .delta{font-size:13px;font-weight:600;margin-left:6px} .up{color:var(--good)} .down{color:var(--bad)}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:middle}
+  .row{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+  .flex{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  canvas{width:100%;display:block}
+  #chart{height:300px}
+  table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+  th,td{text-align:right;padding:6px 8px;border-bottom:1px solid var(--line);font-size:14px}
+  th:first-child,td:first-child{text-align:left}
+  th{color:var(--dim);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.5px}
+  td.l,th.l{text-align:left} td{white-space:nowrap}
+  input,select{background:#14151b;border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:6px 9px;font:inherit;font-size:14px}
+  input:focus,select:focus{outline:none;border-color:var(--acc)}
+  .note{color:var(--dim);font-size:12.5px;margin-top:12px}
+  .pill{display:inline-block;font-size:11px;padding:2px 8px;border-radius:99px;background:#2a2d3a;color:var(--dim)}
+  .pill.g{background:#173a2b;color:var(--good)} .pill.y{background:#3a3117;color:var(--warn)} .pill.r{background:#3a1d1d;color:#ffb3b3}
+  #tip{position:fixed;pointer-events:none;background:#000d;border:1px solid var(--line);padding:6px 9px;border-radius:8px;font-size:13px;display:none;white-space:nowrap;z-index:9}
+  .heat{display:grid;grid-template-columns:38px repeat(24,1fr);gap:2px;font-size:11px;color:var(--dim)}
+  .heat div{height:18px;border-radius:3px;display:flex;align-items:center;justify-content:center}
+  .check label{display:flex;gap:8px;align-items:flex-start;padding:4px 0;cursor:pointer}
+  .check input{margin-top:3px}
+  #log{background:#0f1015;border:1px solid var(--line);border-radius:8px;height:170px;overflow:auto;padding:8px;font:12.5px/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap}
+  #log .e{color:#ffb3b3} #log .o{color:var(--good)} #log .m{color:var(--dim)}
+  .hide{display:none!important}
+  .cd{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums}
+  .scroll{max-height:320px;overflow:auto}
+</style>
+</head>
+<body>
+<main>
+  <header><h1>STICK CHESS · Admin</h1><div class="sub">Live stats page: <a href="https://stickchess-stats.netlify.app" style="color:var(--acc)">stickchess-stats.netlify.app</a></div></header>
+  <!-- ================= ADMIN ================= -->
+  <section id="p-adm">
+    <div class="card" style="margin-bottom:12px">
+      <div class="row" style="margin:0">
+        <div class="flex"><span class="k">Admin key</span><input id="key" type="password" placeholder="ezwin" style="width:160px"><button class="btn p" id="conn">Connect</button><span id="cstat" class="pill">not connected</span></div>
+        <div class="flex"><span id="maintPill" class="pill">maintenance off</span><span class="sub" id="upt"></span></div>
+      </div>
+    </div>
+    <div id="admBody" class="hide">
+      <div class="grid">
+        <div class="card"><div class="k">Ranked games today</div><div class="v" id="dRanked">-</div><div class="sub" id="dLocal"></div></div>
+        <div class="card"><div class="k">Friend games today</div><div class="v" id="dFriend">-</div><div class="sub" id="dInv"></div></div>
+        <div class="card"><div class="k">Finished games today</div><div class="v" id="dFin">-</div><div class="sub" id="dAvg"></div></div>
+        <div class="card"><div class="k">How games ended</div><div id="dEnds" class="flex" style="margin-top:8px"></div></div>
+      </div>
+
+      <div class="cols">
+        <div class="card">
+          <h2>Broadcast to everyone</h2>
+          <div class="flex" style="margin-bottom:8px"><input id="annText" maxlength="120" placeholder="Announcement banner text" style="flex:1"><button class="btn p" data-c="announce">Announce</button></div>
+          <div class="flex" style="margin-bottom:8px"><input id="giftN" type="number" min="1" max="100000" value="500" style="width:110px"><button class="btn" data-c="gift">Gift coins to all</button></div>
+          <div class="flex" style="margin-bottom:8px"><select id="snd"></select><button class="btn" data-c="sound">Play sound for all</button></div>
+          <div class="flex"><button class="btn" data-c="party">Party</button><button class="btn" data-c="shake">Earthquake</button><button class="btn" data-c="flip">Flip screens</button><button class="btn" data-c="spin">Spin screens</button><button class="btn" data-c="coinrain">Coin rain</button></div>
+        </div>
+        <div class="card">
+          <h2>Maintenance mode</h2>
+          <div class="sub" style="margin-bottom:8px">Blocks new ranked matches and friend invites, kicks people out of the queue with your message. Games already running keep going.</div>
+          <div class="flex"><input id="maintText" maxlength="120" value="Server update in progress, back in 5 minutes!" style="flex:1"><button class="btn d" id="maintOn">Turn ON</button><button class="btn" id="maintOff">Turn OFF</button></div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:12px">
+        <div class="row"><h2 style="margin:0">Online players (<span id="pN">0</span>)</h2><span class="sub">Refreshes every 5 seconds</span></div>
+        <div class="scroll"><table><thead><tr><th>Name</th><th>Rating</th><th class="l">Doing</th><th>Actions</th></tr></thead><tbody id="pT"></tbody></table></div>
+      </div>
+      <div class="card" style="margin-bottom:12px">
+        <h2>Live online games (<span id="gN">0</span>)</h2>
+        <div class="scroll"><table><thead><tr><th>Players</th><th>Moves</th><th>Clocks</th><th>Length</th><th>Force result</th></tr></thead><tbody id="gT"></tbody></table></div>
+      </div>
+      <div class="card" style="margin-bottom:12px">
+        <div class="row"><h2 style="margin:0">Ratings (top 25)</h2><button class="btn s" id="topR">Refresh</button></div>
+        <div class="scroll"><table><thead><tr><th>#</th><th class="l">Name</th><th>Rating</th><th>Games</th><th>W / L / D</th><th>Actions</th></tr></thead><tbody id="tT"></tbody></table></div>
+      </div>
+      <div class="card">
+        <h2>Console</h2>
+        <div id="log"></div>
+        <div class="flex" style="margin-top:8px"><input id="cmd" placeholder="command, e.g. dm Bob hello   |   help" style="flex:1;font-family:ui-monospace,Consolas,monospace"><button class="btn p" id="run">Run</button></div>
+      </div>
+    </div>
+  </section>
+
+</main>
+<script>
+
+const QS = new URLSearchParams(location.search), SERVER = QS.get('server') || location.origin, HEALTH = SERVER + '/health', WS_URL = SERVER.replace(/^http/, 'ws') + '/ws';
+const LAUNCH_END = new Date('2026-12-17T12:00:00Z').getTime();
+const SOUNDS = 'airhorn alert bonk bruh cricket dunDunDun emotionalDamage explosion fahhh glassBreak oof recordScratch sadTrombone scream slam tacoBell vineBoom yeet'.split(' ');
+const $ = id => document.getElementById(id), LS = { get: (k, d) => { try { const v = localStorage.getItem('scs.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } }, set: (k, v) => { try { localStorage.setItem('scs.' + k, JSON.stringify(v)); } catch { } } };
+const esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtT = t => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const dayKey = t => { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+const mmss = ms => { const s = Math.max(0, Math.round(ms / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+
+// ================= ADMIN =================
+let ws = null, wsReady = false, pend = [], ovT = null;
+const log = (t, cls = '') => { const d = document.createElement('div'); d.className = cls; d.textContent = `[${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}] ${t}`; $('log').append(d); $('log').scrollTop = 1e9; };
+// commands go out one at a time (the server refuses bursts) and replies are matched by id
+let rid = 0, chain = Promise.resolve();
+function admin(cmd, arg = '', arg2 = '', quiet) { if (!wsReady) { log('not connected', 'e'); return Promise.resolve(null); }
+  const run = () => new Promise(res => { const id = ++rid, to = setTimeout(() => { pend = pend.filter(p => p.id !== id); res(null); }, 15000);
+    pend.push({ id, res: v => { clearTimeout(to); res(v); }, quiet, cmd }); ws.send(JSON.stringify({ t: 'admin', key: $('key').value.trim(), cmd, arg, arg2, rid: id })); }).then(v => new Promise(r => setTimeout(() => r(v), 100)));
+  const p = chain.then(run); chain = p.catch(() => { }); return p; }
+function connect() {
+  if (ws) try { ws.close(); } catch { }
+  LS.set('key', $('key').value.trim()); $('cstat').className = 'pill y'; $('cstat').textContent = 'connecting (server may be waking up)...';
+  ws = new WebSocket(WS_URL); pend = [];
+  ws.onopen = async () => { wsReady = true; const r = await admin('stats', '', '', true); if (!r || !r.ok) { $('cstat').className = 'pill r'; $('cstat').textContent = r ? r.msg : 'no answer'; return; }
+    $('cstat').className = 'pill g'; $('cstat').textContent = 'connected'; $('admBody').classList.remove('hide'); log(r.msg, 'o'); overview(); loadTop(); clearInterval(ovT); ovT = setInterval(overview, 5000); };
+  ws.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch { return; } if (m.t !== 'adminRes') return; const i = pend.findIndex(x => x.id === m.rid), p = i >= 0 ? pend.splice(i, 1)[0] : null; if (p) { if (!p.quiet) log((m.ok ? '' : 'ERROR: ') + (m.data && m.msg === p.cmd ? 'ok' : m.msg), m.ok ? 'o' : 'e'); p.res(m); } };
+  ws.onclose = () => { wsReady = false; clearInterval(ovT); $('cstat').className = 'pill'; $('cstat').textContent = 'disconnected'; pend.forEach(p => p.res(null)); pend = []; };
+}
+$('key').value = LS.get('key', ''); $('conn').onclick = connect; $('key').onkeydown = e => { if (e.key === 'Enter') connect(); };
+$('snd').innerHTML = SOUNDS.map(s => `<option>${s}</option>`).join(''); $('snd').value = 'vineBoom';
+
+async function overview() {
+  const r = await admin('overview', '', '', true); if (!r || !r.ok) return; const o = r.data, d = o.today;
+  $('maintPill').className = 'pill ' + (o.maint ? 'r' : ''); $('maintPill').textContent = o.maint ? 'MAINTENANCE ON' : 'maintenance off';
+  $('upt').textContent = 'server up ' + (o.uptime > 3600 ? Math.floor(o.uptime / 3600) + 'h ' : '') + Math.floor(o.uptime / 60) % 60 + 'm · ' + o.rated + ' rated players';
+  $('dRanked').textContent = d.ranked; $('dLocal').textContent = `+${d.local} vs random-name opponent (no human found in 7 s)`;
+  $('dFriend').textContent = d.friend; $('dInv').textContent = `${d.invites} invites made, ${d.joins} joined`;
+  $('dFin').textContent = d.finished; $('dAvg').textContent = d.finished ? `avg ${Math.round(d.moves / d.finished)} moves, ${mmss(d.ms / d.finished)} long` : '';
+  $('dEnds').innerHTML = Object.entries(d.ends).map(([k, v]) => `<span class="pill">${esc(k)} ${v}</span>`).join('') || '<span class="sub">none yet</span>';
+  $('pN').textContent = o.players.length;
+  $('pT').innerHTML = o.players.map(p => `<tr><td>${esc(p.name)}</td><td>${p.elo}</td><td class="l"><span class="pill ${p.state === 'playing' ? 'g' : p.state === 'queue' ? 'y' : ''}">${p.state}</span></td><td><div class="flex" style="justify-content:flex-end">
+    <button class="btn s" data-a="dm" data-n="${esc(p.id)}">DM</button><button class="btn s" data-a="gift" data-n="${esc(p.id)}">Gift</button><button class="btn s" data-a="elo" data-n="${esc(p.id)}">Set rating</button>
+    <select class="btn s" data-a="prank" data-n="${esc(p.id)}"><option value="">Prank...</option><option>shake</option><option>flip</option><option>spin</option><option>coinrain</option><option>party</option><option value="sound">sound (picked above)</option></select>
+    <button class="btn s d" data-a="kick" data-n="${esc(p.id)}">Kick</button></div></td></tr>`).join('') || '<tr><td colspan="4" style="text-align:center;color:var(--dim)">Nobody is on the online server right now.</td></tr>';
+  $('gN').textContent = o.games.length;
+  $('gT').innerHTML = o.games.map(g => `<tr><td>${esc(g.names[0])} (${g.elos[0]}) vs ${esc(g.names[1])} (${g.elos[1]}) ${g.friendly ? '<span class="pill">friend</span>' : '<span class="pill g">ranked</span>'}</td><td>${g.moves}</td><td>${mmss(g.clock[0])} / ${mmss(g.clock[1])}</td><td>${mmss(g.age * 1000)}</td>
+    <td><div class="flex" style="justify-content:flex-end"><button class="btn s" data-g="${g.id}" data-r="white">${esc(g.names[0])} wins</button><button class="btn s" data-g="${g.id}" data-r="black">${esc(g.names[1])} wins</button><button class="btn s" data-g="${g.id}" data-r="draw">Draw</button><button class="btn s d" data-g="${g.id}" data-r="abort">Abort</button></div></td></tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:var(--dim)">No online games running.</td></tr>';
+}
+// broadcast buttons
+document.querySelectorAll('[data-c]').forEach(b => b.onclick = async () => { const c = b.dataset.c;
+  if (c === 'announce') { const t = $('annText').value.trim(); if (!t) return $('annText').focus(); await admin('announce', t); $('annText').value = ''; }
+  else if (c === 'gift') { if (!confirm(`Give ${$('giftN').value} coins to everyone online?`)) return; await admin('gift', $('giftN').value); }
+  else if (c === 'sound') await admin('sound', $('snd').value);
+  else await admin(c); });
+$('maintOn').onclick = async () => { const t = $('maintText').value.trim(); if (!t) return; if (!confirm('Turn maintenance ON? New matches and invites will be refused.')) return; await admin('maint', t); overview(); };
+$('maintOff').onclick = async () => { await admin('maint', ''); overview(); };
+// player actions
+$('pT').onclick = async e => { const b = e.target.closest('button'); if (!b) return; const id = b.dataset.n, a = b.dataset.a, nm = b.closest('tr').firstChild.textContent;
+  if (a === 'dm') { const t = prompt(`Banner message for ${nm}:`); if (t) await admin('dm', id, t); }
+  if (a === 'gift') { const n = prompt(`How many coins for ${nm}?`, '500'); if (n) await admin('gift', n, id); }
+  if (a === 'elo') { const n = prompt(`New rating for ${nm} (100-3500):`, '1500'); if (n) { await admin('setelo', n, id); loadTop(); } }
+  if (a === 'kick') { const t = prompt(`Kick ${nm}? Optional message:`, 'You were kicked by an admin.'); if (t !== null) await admin('kick', id, t); }
+  overview(); };
+$('pT').onchange = async e => { const s = e.target; if (s.dataset.a !== 'prank' || !s.value) return; await admin(s.value, s.value === 'sound' ? $('snd').value : '', s.dataset.n); s.value = ''; };
+$('gT').onclick = async e => { const b = e.target.closest('button[data-g]'); if (!b) return; if (!confirm(`End this game: ${b.textContent}?`)) return; await admin('endgame', b.dataset.g, b.dataset.r); overview(); };
+// ratings
+async function loadTop() { const r = await admin('top', '', '', true); if (!r || !r.ok) return;
+  $('tT').innerHTML = r.data.map((p, i) => `<tr><td>${i + 1}</td><td class="l">${esc(p.name)}</td><td>${p.elo}</td><td>${p.games}</td><td>${p.w} / ${p.l} / ${p.d}</td><td><div class="flex" style="justify-content:flex-end"><button class="btn s" data-e="${esc(p.id)}">Set rating</button><button class="btn s d" data-x="${esc(p.id)}">Remove</button></div></td></tr>`).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--dim)">No rated players yet.</td></tr>'; }
+$('topR').onclick = loadTop;
+$('tT').onclick = async e => { const b = e.target.closest('button'); if (!b) return; const nm = b.closest('tr').children[1].textContent;
+  if (b.dataset.e) { const n = prompt(`New rating for ${nm} (100-3500):`, '1500'); if (n) await admin('setelo', n, b.dataset.e); }
+  if (b.dataset.x && confirm(`Remove ${nm} from the ratings and leaderboard? This cannot be undone.`)) await admin('delplayer', b.dataset.x);
+  loadTop(); };
+// console
+const HELP = ['stats | overview | players | top', 'announce <text>', 'dm <name> <text>', 'gift <coins> [name]', 'party | shake | flip | spin | coinrain [name]', 'sound <' + SOUNDS.slice(0, 4).join('|') + '|...> [name]', 'kick <name> [message]', 'endgame <name> <white|black|draw|abort>', 'setelo <rating> <name>', 'delplayer <name>', 'maint <message>   (maint alone = off)'];
+async function runCmd(line) { line = line.trim(); if (!line) return; log('> ' + line, 'm'); const [c, ...rest] = line.split(/\s+/);
+  if (c === 'help') return HELP.forEach(h => log(h, 'm'));
+  if (c === 'clear') { $('log').innerHTML = ''; return; }
+  const two = ['dm', 'kick', 'endgame', 'setelo', 'gift', 'sound', 'party', 'shake', 'flip', 'spin', 'coinrain'];
+  let arg = rest.join(' '), arg2 = '';
+  if (['party', 'shake', 'flip', 'spin', 'coinrain'].includes(c)) { arg = ''; arg2 = rest.join(' '); }
+  else if (two.includes(c)) { arg = rest[0] || ''; arg2 = rest.slice(1).join(' '); }
+  const r = await admin(c, arg, arg2, c === 'overview' || c === 'top'); if (r && r.ok && (c === 'overview' || c === 'top')) log(JSON.stringify(r.data).slice(0, 600), 'o'); }
+$('run').onclick = () => { runCmd($('cmd').value); $('cmd').value = ''; }; $('cmd').onkeydown = e => { if (e.key === 'Enter') $('run').click(); };
+
+if ($('key').value) connect();
+</script>
+</body>
+</html>
