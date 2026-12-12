@@ -187,6 +187,8 @@ let DS = freshDay(); try { const d = JSON.parse(fs.readFileSync(STATS_FILE, 'utf
 const ds = () => { const d = new Date().toISOString().slice(0, 10); if (DS.day !== d) DS = freshDay(); return DS; };
 setInterval(() => { ds().peak = Math.max(DS.peak, clients.size); fs.writeFile(STATS_FILE, JSON.stringify(DS), () => { }); }, 15000);
 let MAINT = ''; // maintenance message: when set, new matches and invites are refused
+let BOOST = { mult: 1, until: 0 }; // coin event: every player earns mult x coins until this time
+const boostInfo = () => BOOST.until > Date.now() && BOOST.mult > 1 ? { mult: BOOST.mult, left: BOOST.until - Date.now() } : null;
 
 // ---------- admin commands (from the in-game console or the stats panel) ----------
 const admins = new Set(); // admin-panel sockets: not players, not counted online
@@ -203,7 +205,7 @@ function adminCmd(c, m) {
     case 'stats': return reply(true, `online ${clients.size}, queue ${queue.length}, live games ${games.size}, rated players ${Object.keys(DB).length}`);
     case 'overview': {
       const d = ds(), live = [...games.values()].filter(g => !g.over);
-      return reply(true, 'overview', { data: { online: clients.size, queue: queue.length, rooms: rooms.size, live: live.length, rated: Object.values(DB).filter(p => p.games > 0).length, maint: MAINT, uptime: Math.round(process.uptime()), today: d,
+      return reply(true, 'overview', { data: { online: clients.size, queue: queue.length, rooms: rooms.size, live: live.length, rated: Object.values(DB).filter(p => p.games > 0).length, maint: MAINT, boost: boostInfo(), uptime: Math.round(process.uptime()), today: d,
         players: all.map(pl), games: live.map(g => ({ id: g.id, names: g.names, elos: g.elos, moves: g.moves.length, clock: liveClock(g), friendly: g.friendly, turn: side(g), age: Math.round((now - g.started) / 1000) })) } });
     }
     case 'announce': { const text = arg.slice(0, 120); if (!text) return reply(false, 'type a message'); return reply(true, 'announced to ' + bc({ t: 'broadcast', kind: 'announce', text }) + ' players'); }
@@ -227,6 +229,12 @@ function adminCmd(c, m) {
     }
     case 'delplayer': { const id = findId(arg); if (!id) return reply(false, 'player not found'); const nm = DB[id].name; delete DB[id]; dirty = true; topCache = null; const x = clients.get(id); if (x) { try { x.ws.close(); } catch { } } return reply(true, `removed ${nm} from the ratings`); }
     case 'maint': { MAINT = arg.slice(0, 120); if (MAINT) { for (const id of queue.slice()) { unqueue(id); send(clients.get(id), { t: 'roomErr', msg: MAINT }); } rooms.clear(); } return reply(true, MAINT ? 'maintenance ON: ' + MAINT : 'maintenance OFF'); }
+    case 'boost': { // boost <multiplier> <minutes>; boost off / boost 1 = stop
+      const mult = arg === 'off' ? 1 : Math.max(1, Math.min(10, Math.round(+arg || 1))), mins = Math.max(1, Math.min(1440, Math.round(+arg2 || 30)));
+      BOOST = mult > 1 ? { mult, until: Date.now() + mins * 60000 } : { mult: 1, until: 0 };
+      const n = bc({ t: 'broadcast', kind: 'boost', ...(boostInfo() || { mult: 1, left: 0 }) });
+      return reply(true, mult > 1 ? `x${mult} coins for ${mins} min, sent to ${n} players (others get it when they open the game)` : 'coin event stopped');
+    }
     case 'top': { const list = Object.entries(DB).filter(([, p]) => p.games > 0).sort((a, b) => b[1].elo - a[1].elo).slice(0, 25); return reply(true, 'top', { data: list.map(([id, p]) => ({ id, name: p.name, elo: p.elo, games: p.games, w: p.w, l: p.l, d: p.d })) }); }
   }
   return reply(false, 'unknown command');
@@ -234,7 +242,7 @@ function adminCmd(c, m) {
 
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent((req.url || '/').split('?')[0]);
-  if (url === '/health') { res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'cache-control': 'no-store' }); return res.end(JSON.stringify({ ok: true, online: clients.size, queue: queue.length, games: games.size })); }
+  if (url === '/health') { res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'cache-control': 'no-store' }); return res.end(JSON.stringify({ ok: true, online: clients.size, queue: queue.length, games: games.size, boost: boostInfo() })); }
   const file = path.join(DIR, 'public', url === '/' ? 'index.html' : path.normalize(url).replace(/^(\.\.[\/\\])+/, ''));
   if (!file.startsWith(path.join(DIR, 'public'))) { res.writeHead(403); return res.end(); }
   fs.readFile(file, (e, buf) => {
@@ -256,7 +264,7 @@ wss.on('connection', ws => {
       const old = clients.get(m.id); if (old && old.ws !== ws) { try { old.ws.close(); } catch { } }
       c = { ws, p, id: m.id, name: clean(m.name), game: old ? old.game : (awayGame.get(m.id) || null), queuedAt: 0 }; awayGame.delete(m.id); p.name = c.name;
       clients.set(m.id, c);
-      send(c, { t: 'welcome', stats: pubStats(p), online: clients.size });
+      send(c, { t: 'welcome', stats: pubStats(p), online: clients.size, boost: boostInfo() });
       const g = c.game && games.get(c.game);
       if (g && !g.over) { // reconnected into a running game
         const me = g.ids.indexOf(c.id); clearTimeout(g.awayTimer[me]); g.away[me] = 0;
