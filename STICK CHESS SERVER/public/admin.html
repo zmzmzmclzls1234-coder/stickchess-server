@@ -83,6 +83,13 @@
           <div class="flex"><button class="btn" data-c="party">Party</button><button class="btn" data-c="shake">Earthquake</button><button class="btn" data-c="flip">Flip screens</button><button class="btn" data-c="spin">Spin screens</button><button class="btn" data-c="coinrain">Coin rain</button></div>
         </div>
         <div class="card">
+          <h2>Coin event <span id="boostPill" class="pill" style="margin-left:6px">off</span></h2>
+          <div class="sub" style="margin-bottom:8px">Every player earns more coins from games and the daily puzzle while it runs. Players who open the game later still get it.</div>
+          <div class="flex"><select id="bMult"><option value="2">x2 coins</option><option value="3">x3 coins</option><option value="5">x5 coins</option><option value="10">x10 coins</option></select>
+            <span class="sub">for</span><input id="bMin" type="number" min="1" max="1440" value="30" style="width:80px"><span class="sub">minutes</span>
+            <button class="btn p" id="bStart">Start</button><button class="btn" id="bStop">Stop</button></div>
+        </div>
+        <div class="card">
           <h2>Maintenance mode</h2>
           <div class="sub" style="margin-bottom:8px">Blocks new ranked matches and friend invites, kicks people out of the queue with your message. Games already running keep going.</div>
           <div class="flex"><input id="maintText" maxlength="120" value="Server update in progress, back in 5 minutes!" style="flex:1"><button class="btn d" id="maintOn">Turn ON</button><button class="btn" id="maintOff">Turn OFF</button></div>
@@ -144,6 +151,7 @@ $('snd').innerHTML = SOUNDS.map(s => `<option>${s}</option>`).join(''); $('snd')
 
 async function overview() {
   const r = await admin('overview', '', '', true); if (!r || !r.ok) return; const o = r.data, d = o.today;
+  { const b = o.boost; $('boostPill').className = 'pill ' + (b ? 'y' : ''); $('boostPill').textContent = b ? `x${b.mult} · ${mmss(b.left)} left` : 'off'; }
   $('maintPill').className = 'pill ' + (o.maint ? 'r' : ''); $('maintPill').textContent = o.maint ? 'MAINTENANCE ON' : 'maintenance off';
   $('upt').textContent = 'server up ' + (o.uptime > 3600 ? Math.floor(o.uptime / 3600) + 'h ' : '') + Math.floor(o.uptime / 60) % 60 + 'm · ' + o.rated + ' rated players';
   $('dRanked').textContent = d.ranked; $('dLocal').textContent = `+${d.local} vs random-name opponent (no human found in 7 s)`;
@@ -165,6 +173,8 @@ document.querySelectorAll('[data-c]').forEach(b => b.onclick = async () => { con
   else if (c === 'gift') { if (!confirm(`Give ${$('giftN').value} coins to everyone online?`)) return; await admin('gift', $('giftN').value); }
   else if (c === 'sound') await admin('sound', $('snd').value);
   else await admin(c); });
+$('bStart').onclick = async () => { await admin('boost', $('bMult').value, $('bMin').value); overview(); };
+$('bStop').onclick = async () => { await admin('boost', 'off'); overview(); };
 $('maintOn').onclick = async () => { const t = $('maintText').value.trim(); if (!t) return; if (!confirm('Turn maintenance ON? New matches and invites will be refused.')) return; await admin('maint', t); overview(); };
 $('maintOff').onclick = async () => { await admin('maint', ''); overview(); };
 // player actions
@@ -185,11 +195,11 @@ $('tT').onclick = async e => { const b = e.target.closest('button'); if (!b) ret
   if (b.dataset.x && confirm(`Remove ${nm} from the ratings and leaderboard? This cannot be undone.`)) await admin('delplayer', b.dataset.x);
   loadTop(); };
 // console
-const HELP = ['stats | overview | players | top', 'announce <text>', 'dm <name> <text>', 'gift <coins> [name]', 'party | shake | flip | spin | coinrain [name]', 'sound <' + SOUNDS.slice(0, 4).join('|') + '|...> [name]', 'kick <name> [message]', 'endgame <name> <white|black|draw|abort>', 'setelo <rating> <name>', 'delplayer <name>', 'maint <message>   (maint alone = off)'];
+const HELP = ['stats | overview | players | top', 'announce <text>', 'dm <name> <text>', 'gift <coins> [name]', 'party | shake | flip | spin | coinrain [name]', 'sound <' + SOUNDS.slice(0, 4).join('|') + '|...> [name]', 'kick <name> [message]', 'endgame <name> <white|black|draw|abort>', 'setelo <rating> <name>', 'delplayer <name>', 'maint <message>   (maint alone = off)', 'boost <x> <minutes>   (boost off = stop)'];
 async function runCmd(line) { line = line.trim(); if (!line) return; log('> ' + line, 'm'); const [c, ...rest] = line.split(/\s+/);
   if (c === 'help') return HELP.forEach(h => log(h, 'm'));
   if (c === 'clear') { $('log').innerHTML = ''; return; }
-  const two = ['dm', 'kick', 'endgame', 'setelo', 'gift', 'sound', 'party', 'shake', 'flip', 'spin', 'coinrain'];
+  const two = ['boost', 'dm', 'kick', 'endgame', 'setelo', 'gift', 'sound', 'party', 'shake', 'flip', 'spin', 'coinrain'];
   let arg = rest.join(' '), arg2 = '';
   if (['party', 'shake', 'flip', 'spin', 'coinrain'].includes(c)) { arg = ''; arg2 = rest.join(' '); }
   else if (two.includes(c)) { arg = rest[0] || ''; arg2 = rest.slice(1).join(' '); }
